@@ -1110,10 +1110,10 @@
     const stellen = [0, ...(yr ? [0] : []), 1, 1, ...(mmPerPx ? [2, 2] : [])];
     $('csv').value = tabelle.map(row => row.map((v, j) => typeof v === 'number' ? v.toFixed(stellen[j]) : v).join(',')).join('\n');
   }
-  /* Excel-Datei ueber den Baustein "export" (github.com/kasparkk/bausteine),
-     auf eine Version festgelegt. Geladen wird er erst beim ersten Antippen;
-     der Service Worker legt ihn dann ab, danach geht es auch offline. */
-  const BAUSTEIN_EXPORT = 'https://cdn.jsdelivr.net/gh/kasparkk/bausteine@06eaea3e4cee6c3d1e27dc63c7b9ca10d922eee4/export.js';
+  /* Excel-Datei ueber excel-export.js (frueher aus kasparkk/bausteine
+     geladen, jetzt fest in dieser App). Geladen wird es erst beim ersten
+     Antippen; der Service Worker hat es schon abgelegt, geht also offline. */
+  const BAUSTEIN_EXPORT = './excel-export.js';
   $('xlsx').addEventListener('click', async () => {
     if (!tabelle) return;
     let baustein;
