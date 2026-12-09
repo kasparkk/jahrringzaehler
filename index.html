@@ -24,7 +24,8 @@
   .step{padding:4px 10px;border-radius:999px;background:var(--soft);color:var(--muted)}
   .step.on{background:var(--accent);color:var(--accent-ink)}
   .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-  button,.filebtn{font:inherit;font-size:.92rem;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:8px 12px;cursor:pointer}
+  /* 48 px touch targets: usable outdoors, with gloves */
+  button,.filebtn{font:inherit;font-size:.92rem;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:8px 12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:48px;min-width:48px;box-sizing:border-box}
   button.primary,.filebtn{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
   button.on{outline:2px solid var(--accent);outline-offset:1px}
   button:disabled{opacity:.45;cursor:default}
@@ -34,7 +35,7 @@
   #viewport{position:relative;overflow:auto;height:62vh;max-height:720px;background:#111;border-radius:10px;touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch}
   #img{display:block;cursor:crosshair}
   #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#aaa;text-align:center;padding:20px;font-size:.95rem}
-  .zoom{display:flex;gap:6px;align-items:center;margin-top:8px}
+  .zoom{display:flex;gap:8px;align-items:center;margin-top:8px}
   .zoom input{flex:1}
   .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
   label{font-size:.88rem;color:var(--muted);display:block}
@@ -67,7 +68,7 @@
 </head>
 <body>
 <header>
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h1 data-i18n="title">Tree Ring Counter</h1><button id="lang" style="padding:5px 10px;font-size:.85rem">DE</button></div>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h1 data-i18n="title">Tree Ring Counter</h1><button id="lang" style="font-size:.85rem">DE</button></div>
   <p data-i18n="intro">Photo of a cut stump or disc, tap the centre and the bark, and the rings along that line are counted. Fix any misses by tapping.</p>
 </header>
 <main>
@@ -345,21 +346,34 @@
     $('mAuto').disabled = false;
     setTimeout(runAutoPith, 30);
   }
-  function runAutoPith(){
-    let p = null; try { p = autoPith(); } catch (_) {}
-    if (!p){ toast(t('autoFail')); return; }
-    pith = p; $('mBark').disabled = false;
-    render(); toast(t('autoOk'));
-    runAutoCount();
+  // Auto runs in steps with a paint in between, so the app keeps responding (INP) instead of freezing for ~1 s.
+  const nextPaint = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  let autoBusy = false;
+  async function runAutoPith(){
+    if (autoBusy) return;
+    autoBusy = true; $('mAuto').disabled = true; $('mAuto').setAttribute('aria-busy', 'true');
+    try {
+      await nextPaint();
+      let p = null; try { p = await autoPith(); } catch (err) { console.warn('autoPith', err); }
+      if (!p){ toast(t('autoFail')); return; }
+      pith = p; $('mBark').disabled = false;
+      render(); toast(t('autoOk'));
+      await nextPaint();
+      await runAutoCount();
+    } finally {
+      autoBusy = false; $('mAuto').disabled = !base; $('mAuto').removeAttribute('aria-busy');
+    }
   }
-  function runAutoCount(){
+  async function runAutoCount(){
     if (!pith) return;
     let pts = []; try { pts = autoBarks(6); } catch (_) {}
     if (!pts.length){ setMode('bark'); toast(t('autoNoEdge')); return; }
     bark = pts[0]; extras = pts.slice(1).map(pt => ({ pt, count: null, curves: [] }));
     manualAdd = []; manualRemove = []; $('reset').disabled = true;
     $('mEdit').disabled = false; $('mExtra').disabled = false;
-    setMode('edit'); detect();
+    setMode('edit');
+    await nextPaint();
+    await detect();
   }
 
   $('cam').addEventListener('change', e => { $('file').onchange_(e); });
@@ -382,7 +396,8 @@
     e.target.value = '';
   });
 
-  $('demo').addEventListener('click', () => {
+  $('demo').addEventListener('click', async () => {
+    $('demo').disabled = true; await nextPaint(); $('demo').disabled = false; // show the press first, then build the image
     // synthetic disc: 1200px, ~48 rings with declining width, slight eccentricity and noise
     const N = 1100, c = document.createElement('canvas'); c.width = c.height = N;
     const x = c.getContext('2d'); const id = x.createImageData(N, N); const d = id.data;
@@ -742,6 +757,7 @@
       autoRings = r.rings; curves = r.curves; signal = r.signal; thr = r.thr;
       combine();
       for (let i = 0; i < extras.length; i++){
+        await nextPaint();
         const e = await analyseLine(extras[i].pt, useAI, useAI ? showProg((i + 2) + '/' + (nExtra + 1)) : null);
         if (id !== runId) return;
         if (e){ extras[i].count = e.rings.length + 1; extras[i].curves = e.curves; }
@@ -789,8 +805,7 @@
   }
 
   // ---------- automatic pith (centre) detection ----------
-  // ring boundaries are locally straight; their gradient points along the radius, so all
-  // gradient lines cross near the pith. Robust least-squares intersection, then a zoomed second pass.
+  // Pith: gray image here (needs canvas), the heavy maths in pith-worker.js, then a zoomed second pass.
   function grayOf(sx, sy, sw, sh, N){
     const s = N / Math.max(sw, sh), w = Math.max(8, Math.round(sw * s)), h = Math.max(8, Math.round(sh * s));
     const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -800,68 +815,29 @@
     for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
     return { g, w, h, s };
   }
-  function blur2(a, w, h, sigma){
-    const r = Math.ceil(sigma * 3), k = []; let ks = 0;
-    for (let i = -r; i <= r; i++){ const v = Math.exp(-i * i / (2 * sigma * sigma)); k.push(v); ks += v; }
-    for (let i = 0; i < k.length; i++) k[i] /= ks;
-    const t = new Float32Array(w * h), o = new Float32Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){ let s = 0; for (let j = -r; j <= r; j++){ const xx = Math.min(w - 1, Math.max(0, x + j)); s += a[y * w + xx] * k[j + r]; } t[y * w + x] = s; }
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){ let s = 0; for (let j = -r; j <= r; j++){ const yy = Math.min(h - 1, Math.max(0, y + j)); s += t[yy * w + x] * k[j + r]; } o[y * w + x] = s; }
-    return o;
+  let pithWorker = null, pithJob = 0;
+  function pithEstimate(G, est, N){
+    if (!pithWorker) pithWorker = new Worker('pith-worker.js');
+    const wk = pithWorker, id = ++pithJob;
+    return new Promise((resolve, reject) => {
+      const done = () => { wk.removeEventListener('message', onMsg); wk.removeEventListener('error', onErr); };
+      const onMsg = e => { if (e.data.id !== id) return; done(); e.data.error ? reject(new Error(e.data.error)) : resolve(e.data.est); };
+      const onErr = e => { done(); wk.terminate(); if (pithWorker === wk) pithWorker = null; reject(new Error(e.message || 'pith worker failed')); };
+      wk.addEventListener('message', onMsg); wk.addEventListener('error', onErr);
+      wk.postMessage({ id, g: G.g, w: G.w, h: G.h, est, N }, [G.g.buffer]);
+    });
   }
-  function pithFeatures(G){
-    const { w, h } = G, g = blur2(G.g, w, h, 1);
-    const gx = new Float32Array(w * h), gy = new Float32Array(w * h);
-    const P = (x, y) => g[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))];
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
-      gx[y * w + x] = (P(x + 1, y - 1) + 2 * P(x + 1, y) + P(x + 1, y + 1)) - (P(x - 1, y - 1) + 2 * P(x - 1, y) + P(x - 1, y + 1));
-      gy[y * w + x] = (P(x - 1, y + 1) + 2 * P(x, y + 1) + P(x + 1, y + 1)) - (P(x - 1, y - 1) + 2 * P(x, y - 1) + P(x + 1, y - 1));
-    }
-    const xx = new Float32Array(w * h), yy = new Float32Array(w * h), xy = new Float32Array(w * h);
-    for (let i = 0; i < w * h; i++){ xx[i] = gx[i] * gx[i]; yy[i] = gy[i] * gy[i]; xy[i] = gx[i] * gy[i]; }
-    const Jxx = blur2(xx, w, h, 3), Jyy = blur2(yy, w, h, 3), Jxy = blur2(xy, w, h, 3);
-    const n = w * h, T = new Float32Array(n), Wt = new Float32Array(n);
-    for (let i = 0; i < n; i++){
-      const a = Jxx[i] - Jyy[i], b = 2 * Jxy[i], tr = Jxx[i] + Jyy[i] + 1e-6, lam = Math.sqrt(a * a + b * b);
-      T[i] = 0.5 * Math.atan2(b, a); Wt[i] = (lam / tr) * Math.sqrt(tr);
-    }
-    const srt = Float32Array.from(Wt).sort(), q = srt[Math.floor(n * 0.7)];
-    const F = { x: [], y: [], nx: [], ny: [], w: [] };
-    for (let i = 0; i < n; i++) if (Wt[i] > q){ F.x.push(i % w); F.y.push((i / w) | 0); F.nx.push(-Math.sin(T[i])); F.ny.push(Math.cos(T[i])); F.w.push(Wt[i]); }
-    return F;
-  }
-  function pithIterate(F, est, N){
-    let win = 0.5 * N, sig = 0.1 * N, w0 = null;
-    for (let it = 0; it < 25; it++){
-      let a = 0, b = 0, c = 0, bx = 0, by = 0, ws = 0;
-      for (let i = 0; i < F.x.length; i++){
-        const dx = est[0] - F.x[i], dy = est[1] - F.y[i], r = Math.hypot(dx, dy);
-        if (r >= win || r <= 2) continue;
-        const nx = F.nx[i], ny = F.ny[i], d = nx * dx + ny * dy;
-        const ww = F.w[i] * Math.exp(-(d / sig) * (d / sig)); if (!ww) continue;
-        const pr = nx * F.x[i] + ny * F.y[i];
-        a += ww * nx * nx; b += ww * nx * ny; c += ww * ny * ny; bx += ww * nx * pr; by += ww * ny * pr; ws += ww;
-      }
-      if (w0 === null) w0 = ws;
-      if (ws < 0.02 * w0) break;
-      a += 1e-6; c += 1e-6;
-      const det = a * c - b * b; if (Math.abs(det) < 1e-12) break;
-      est = [(c * bx - b * by) / det, (a * by - b * bx) / det];
-      win = Math.max(0.25 * N, win * 0.85); sig = Math.max(0.01 * N, sig * 0.8);
-    }
-    return est;
-  }
-  function autoPith(){
+  async function autoPith(){
     const N = 480;
     const G1 = grayOf(0, 0, W, H, N);
-    let e = pithIterate(pithFeatures(G1), [G1.w / 2, G1.h / 2], N);
+    const e = await pithEstimate(G1, [G1.w / 2, G1.h / 2], N);
     let px = e[0] / G1.s, py = e[1] / G1.s;
     const half = 0.125 * Math.max(W, H);
     const x0 = Math.max(0, Math.floor(px - half)), y0 = Math.max(0, Math.floor(py - half));
     const x1 = Math.min(W, Math.floor(px + half)), y1 = Math.min(H, Math.floor(py + half));
     if (x1 - x0 > 16 && y1 - y0 > 16){
       const G2 = grayOf(x0, y0, x1 - x0, y1 - y0, N);
-      const e2 = pithIterate(pithFeatures(G2), [(px - x0) * G2.s, (py - y0) * G2.s], N);
+      const e2 = await pithEstimate(G2, [(px - x0) * G2.s, (py - y0) * G2.s], N);
       px = e2[0] / G2.s + x0; py = e2[1] / G2.s + y0;
     }
     if (!isFinite(px) || !isFinite(py) || px < 0 || py < 0 || px >= W || py >= H) return null;
