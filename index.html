@@ -53,7 +53,13 @@
   h2{font-size:1rem;margin:0 0 8px}
   details summary{cursor:pointer;font-weight:600}
   ul.tips{margin:8px 0 0;padding-left:18px;font-size:.9rem;color:var(--muted)}
-  #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:9px;font-size:.9rem;opacity:0;transition:opacity .2s;pointer-events:none}
+  /* Hinweis "als App installieren": schwebt ueber dem Inhalt, damit beim Erscheinen nichts springt */
+  #inst{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(540px,calc(100vw - 24px));z-index:50;display:flex;align-items:center;gap:10px;padding:8px 6px 8px 14px;border-radius:14px;background:#1f2937;color:#fff;font-size:.9rem;line-height:1.35;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+  #inst[hidden],#inst [hidden]{display:none}
+  #inst span{flex:1;min-width:0}
+  #inst button{min-height:44px;padding:0 14px;border:none;border-radius:10px;background:#fff;color:#1f2937;font-weight:700;font-size:.9rem;cursor:pointer}
+  #inst #instX{background:transparent;color:#fff;min-width:44px;padding:0;font-size:1.1rem}
+  #toast{z-index:60;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:9px;font-size:.9rem;opacity:0;transition:opacity .2s;pointer-events:none}
   #toast.show{opacity:1}
   .aibox{display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:.92rem}
   .aibox input{margin-top:3px}
@@ -67,6 +73,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
+<div id="inst" role="status" hidden>
+  <span id="instTxt"></span>
+  <button id="instB" data-i18n="instB">Install</button>
+  <button id="instX" data-i18n-aria="instX" aria-label="Close">✕</button>
+</div>
 <header>
   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h1 data-i18n="title">Tree Ring Counter</h1><button id="lang" style="font-size:.85rem">DE</button></div>
   <p data-i18n="intro">Photo of a cut stump or disc, tap the centre and the bark, and the rings along that line are counted. Fix any misses by tapping.</p>
@@ -211,6 +222,7 @@
   const I18N = {
     en: {
       title:'Tree Ring Counter',
+      instQ:'Install as an app? It then starts without the browser bar.', instIos:'Share icon > “Add to Home Screen”: then the iPhone keeps your data.', instB:'Install', instX:'Close hint',
       intro:'Photograph a cut stump or disc. The app finds the centre and the edge itself and counts the rings in several directions. Fix anything by tapping.',
       s1:'1 Photo', s2:'2 Tap centre (pith)', s3:'3 Tap bark', s4:'4 Check rings',
       photo:'🖼 Choose photo', camB:'📷 Camera', demo:'Try demo disc', setC:'Set centre', setB:'Set bark', edit:'Edit rings',
@@ -253,6 +265,7 @@
     },
     de: {
       title:'Jahrringzähler',
+      instQ:'Als App installieren? Startet dann ohne Browserleiste.', instIos:'Teilen-Symbol > „Zum Home-Bildschirm“: dann löscht das iPhone die Daten nicht.', instB:'Installieren', instX:'Hinweis schließen',
       intro:'Stubben oder Stammscheibe fotografieren. Die App findet Mitte und Rand selbst und zählt die Jahrringe in mehreren Richtungen. Korrigieren geht per Antippen.',
       s1:'1 Foto', s2:'2 Mitte (Mark) antippen', s3:'3 Rinde antippen', s4:'4 Ringe prüfen',
       photo:'🖼 Foto wählen', camB:'📷 Kamera', demo:'Demo-Scheibe testen', setC:'Mitte setzen', setB:'Rinde setzen', edit:'Ringe bearbeiten',
@@ -303,7 +316,9 @@
     document.querySelectorAll('[data-i18n]').forEach(el => el.textContent = t(el.dataset.i18n));
     document.querySelectorAll('[data-i18n-html]').forEach(el => el.innerHTML = t(el.dataset.i18nHtml));
     document.querySelectorAll('[data-i18n-ph]').forEach(el => el.placeholder = t(el.dataset.i18nPh));
+    document.querySelectorAll('[data-i18n-aria]').forEach(el => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
     $('lang').textContent = t('other');
+    zeigeInstallHinweis();
     if (mode !== 'none') setMode(mode);
     drawProfile(); if (typeof updateResults === 'function' && base) updateResults();
   }
@@ -1105,6 +1120,24 @@
     try { await navigator.clipboard.writeText(txt); toast(t('copied')); }
     catch (_) { const a = $('csv'); a.style.display = 'block'; a.focus(); a.select(); toast(t('copyManual')); }
   });
+
+  /* Hinweis "als App installieren" (wie in der Verjuengungs-App).
+     Nur wenn der Browser installieren kann (Android-Chrome) oder auf iPhone/iPad,
+     nach dem X nie wieder. Installiert und in der Android-APK bleibt er weg. */
+  const INST_WEG = 'ringInstallHinweisWeg';
+  let installPrompt = null;
+  function zeigeInstallHinweis(){
+    let weg = false; try { weg = localStorage.getItem(INST_WEG) === '1'; } catch (_) {}
+    const installiert = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const apple = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    $('inst').hidden = weg || installiert || (!installPrompt && !apple);
+    $('instTxt').textContent = t(installPrompt ? 'instQ' : 'instIos');
+    $('instB').hidden = !installPrompt;
+  }
+  function schliesseInstallHinweis(){ try { localStorage.setItem(INST_WEG, '1'); } catch (_) {} $('inst').hidden = true; }
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; zeigeInstallHinweis(); });
+  $('instB').addEventListener('click', async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; schliesseInstallHinweis(); });
+  $('instX').addEventListener('click', schliesseInstallHinweis);
 
   applyLang();
   if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
